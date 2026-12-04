@@ -86,6 +86,18 @@ function writeFlag(c, mode) {
   fs.writeFileSync(c.flag, mode);
 }
 
+test('ponytail hook detection is path-scoped and stays bounded on adversarial command text', () => {
+  assert.equal(isPonytailHook({ command: 'node "/tmp/hooks/ponytail-activate.js"' }), true);
+  assert.equal(isPonytailHook({ command: 'node "C:\\tmp\\hooks\\ponytail-mode-tracker.js"' }), true);
+  assert.equal(isPonytailHook({ command: 'node "/tmp/hooks/not-ponytail.js"' }), false);
+  assert.equal(isPonytailHook({ command: 'node "/tmp/hooks/my-ponytail-logger.js"' }), false);
+  assert.equal(isPonytailHook({ command: 'node "/tmp/ponytail-activate.js"' }), false);
+  assert.equal(
+    isPonytailHook({ command: 'node "' + 'ponytail-'.repeat(20000) + 'x"' }),
+    false,
+  );
+});
+
 test('cursor hooks template is a valid hooks.json with the two events that can inject context', () => {
   const config = JSON.parse(fs.readFileSync(path.join(root, TEMPLATE), 'utf8'));
   assert.equal(config.version, 1);

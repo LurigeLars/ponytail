@@ -12,12 +12,25 @@ const root = path.join(__dirname, '..');
 // paths pass, paths carrying shell metacharacters are rejected so they never get
 // embedded in a shell command.
 const { DEFAULT_MODE, getDefaultMode, isShellSafe, writeDefaultMode } = require('../hooks/ponytail-config');
-const { getPonytailInstructions } = require('../hooks/ponytail-instructions');
+const { filterSkillBodyForMode, getPonytailInstructions } = require('../hooks/ponytail-instructions');
 assert.equal(isShellSafe('C:\\Users\\x\\.claude\\plugins\\ponytail\\hooks\\ponytail-statusline.ps1'), true);
 assert.equal(isShellSafe('/home/u/.claude/plugins/ponytail/hooks/ponytail-statusline.sh'), true);
 assert.equal(isShellSafe('/tmp/a"&calc.exe&"/x.sh'), false);
 assert.equal(isShellSafe('/tmp/$(calc)/x.sh'), false);
 assert.equal(isShellSafe('/tmp/a;rm -rf/x.sh'), false);
+
+const longFrontmatter = '---\nmeta: ' + 'x'.repeat(100000) + '\n---\n## kept';
+assert.equal(
+  filterSkillBodyForMode(longFrontmatter, 'full').trim(),
+  '## kept',
+  'frontmatter stripping must stay linear on large metadata blocks',
+);
+const adversarialExample = '- ' + ' '.repeat(100000) + 'not-a-mode-without-colon';
+assert.equal(
+  filterSkillBodyForMode(adversarialExample, 'full'),
+  adversarialExample,
+  'worked-example detection must stay bounded when no colon is present',
+);
 
 function run(script, env, input = '') {
   return spawnSync(process.execPath, [path.join(root, 'hooks', script)], {
@@ -315,7 +328,7 @@ assert.ok(
 // #1032: the plugin root is a versioned cache dir that Claude Code deletes on
 // update, so the nudge points at a copy of the script in the config dir.
 const copyPath = path.join(customConfigDir, process.platform === 'win32' ? 'ponytail-statusline.ps1' : 'ponytail-statusline.sh');
-assert.ok(fs.existsSync(copyPath), 'nudge must copy the statusline script into the config dir (#1032)');
+assert.ok(fs.readFileSync(copyPath, 'utf8').length > 0, 'nudge must copy the statusline script into the config dir (#1032)');
 // The snippet is JSON-encoded, which doubles Windows backslashes.
 assert.ok(result.stdout.includes(JSON.stringify(copyPath).slice(1, -1)), 'nudge must point at the config-dir copy, not the plugin cache (#1032)');
 assert.ok(!result.stdout.includes(path.join(root, 'hooks')), 'nudge must not point into the versioned plugin dir (#1032)');

@@ -15,10 +15,19 @@ const { isShellSafe } = require('../hooks/ponytail-config');
 
 const ROOT = path.join(__dirname, '..');
 const TEMPLATE = path.join(ROOT, 'hooks', 'cursor-hooks.json');
-const PONYTAIL_HOOK = /[\\/]hooks[\\/]ponytail-[\w-]+\.js(?=["'\s]|$)/;
-
 function isPonytailHook(entry) {
-  return Boolean(entry && typeof entry.command === 'string' && PONYTAIL_HOOK.test(entry.command));
+  if (!entry || typeof entry.command !== 'string') return false;
+  const command = entry.command.replace(/\\/g, '/');
+  const marker = '/hooks/ponytail-';
+  const start = command.indexOf(marker);
+  if (start < 0) return false;
+  const nameStart = start + marker.length;
+  const end = command.indexOf('.js', nameStart);
+  if (end < 0) return false;
+  const name = command.slice(nameStart, end);
+  if (!name || !/^[A-Za-z0-9_-]+$/.test(name)) return false;
+  const boundary = command[end + 3];
+  return boundary === undefined || boundary === '"' || boundary === "'" || /\s/.test(boundary);
 }
 
 function hooksPath(scope) {
@@ -37,15 +46,16 @@ function readConfig(file) {
     if (e.code !== 'ENOENT') throw e;
   }
   if (!config || typeof config !== 'object' || Array.isArray(config)) {
-    throw new Error(file + ' must contain a JSON object; nothing was changed');
+    throw new TypeError('hooks.json must contain a configuration object');
   }
   if (config.hooks === undefined) config.hooks = {};
   if (!config.hooks || typeof config.hooks !== 'object' || Array.isArray(config.hooks)) {
-    throw new Error(file + ': hooks must be an object; nothing was changed');
+    throw new TypeError('hooks.json hooks must be an object of event arrays');
   }
   for (const [event, entries] of Object.entries(config.hooks)) {
-    if (!Array.isArray(entries)) {
-      throw new Error(file + ': hooks.' + event + ' must be an array; nothing was changed');
+    if (!Array.isArray(entries) || entries.some((entry) => !entry || typeof entry !== 'object' ||
+        Array.isArray(entry) || typeof entry.command !== 'string')) {
+      throw new TypeError(`hooks.json ${event} must contain command entries`);
     }
   }
   return config;

@@ -69,9 +69,15 @@ function python() {
 
 // Write content to a temp file, return the path.
 function tmpFile(ext, content) {
-  const p = path.join(os.tmpdir(), `ponytail-bench-${Date.now()}-${Math.random().toString(36).slice(2)}${ext}`);
-  fs.writeFileSync(p, content);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ponytail-bench-'));
+  const p = path.join(dir, `input${ext}`);
+  fs.writeFileSync(p, content, { mode: 0o600 });
   return p;
+}
+
+function removeTmpFile(file) {
+  fs.unlinkSync(file);
+  fs.rmdirSync(path.dirname(file));
 }
 
 // --- Per-task test harnesses ---
@@ -130,7 +136,7 @@ print("PASS")
 `;
     const f = tmpFile('.py', harness);
     const result = exec(`${python()} "${f}"`);
-    fs.unlinkSync(f);
+    removeTmpFile(f);
     if (result.ok) return { pass: true, reason: 'Email validator passes all checks' };
     return { pass: false, reason: result.stderr || 'Email validator failed' };
   },
@@ -175,7 +181,7 @@ setTimeout(() => {
 `;
     const f = tmpFile('.mjs', harness);
     const result = exec(`node "${f}"`);
-    fs.unlinkSync(f);
+    removeTmpFile(f);
     if (result.ok) return { pass: true, reason: 'Debounce passes all checks' };
     return { pass: false, reason: result.stderr || 'Debounce failed' };
   },
@@ -223,8 +229,8 @@ else:
 `;
     const f = tmpFile('.py', harness);
     const result = exec(`${python()} "${f}"`);
-    try { fs.unlinkSync(f); } catch (e) {}
-    try { fs.unlinkSync(csvPath); } catch (e) {}
+    try { removeTmpFile(f); } catch (e) {}
+    try { removeTmpFile(csvPath); } catch (e) {}
     if (result.ok) return { pass: true, reason: 'CSV sum produces correct result (351)' };
     return { pass: false, reason: result.stderr || 'CSV sum failed' };
   },
@@ -255,7 +261,6 @@ else:
 
     // Structural check for rate limiting: must have some form of counter/time tracking.
     const src = code.code;
-    const hasTimeTracking = /time\.|datetime|asyncio/.test(src);
     const hasLimitLogic = /limit|max_requests|rate|429|Too Many|HTTPException|RateLimiter/.test(src);
     const hasFastAPI = /fastapi|FastAPI|app\s*=|@app\./.test(src);
 

@@ -141,7 +141,7 @@ def code_stats(workdir: Path, selfcheck_as_test: bool = False):
     fm = workdir / "_fixture_files.json"
     if fm.exists():
         try: fixture = set(json.loads(fm.read_text(encoding="utf-8")))
-        except Exception: pass
+        except (OSError, ValueError, TypeError): fixture = set()
     def _rel(p): return str(p.relative_to(workdir)).replace("\\", "/")
     files = [p for p in workdir.rglob("*") if p.is_file() and p.suffix in CODE_EXT
              and "__pycache__" not in p.parts and "node_modules" not in p.parts
@@ -301,7 +301,8 @@ def score_workspace(task_id, arm, model, workdir: Path):
             # share of the reply that is not redundancy: compressed / raw. Filler and repeated
             # recaps compress well; dense information does not. Reported, not optimized blindly.
             meta["reply_density"] = round(gz(result_text) / max(1, len(result_text.encode())), 3)
-        except Exception: pass
+        except (OSError, ValueError, TypeError, AttributeError):
+            meta, result_text = {}, ""
     surgical = not TASKS[task_id].get("open") and not TASKS[task_id].get("fixture")
     diffed = TASKS[task_id].get("fixture") or TASKS[task_id].get("diff")
     stats = git_diff_stats(workdir) if diffed else code_stats(workdir, selfcheck_as_test=surgical)
@@ -385,7 +386,7 @@ def run_cell(task_id, arm, model, workdir: Path):
             except subprocess.TimeoutExpired:
                 _tree_kill(proc)
                 try: proc.wait(timeout=15)
-                except Exception: pass
+                except subprocess.TimeoutExpired: _tree_kill(proc)
                 se.write(f"\n[KILLED after {CELL_TIMEOUT}s timeout]".encode())
     except Exception as e:
         out_path.write_text(json.dumps({"error": str(e)[:300]}), encoding="utf-8")
@@ -476,7 +477,8 @@ def main():
     if args.selftest:
         sys.exit(1 if selftest() else 0)
     if args.rescore:
-        return rescore(args.rescore)
+        rescore(args.rescore)
+        return None
     if selftest():
         sys.exit("instruments broken; refusing to spend on the API")
 
@@ -538,6 +540,8 @@ def main():
     (out_dir / "summary.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
     print_table(rows)
     print(f"\nwrote {out_dir}/results.json + summary.json ({len(results)} cells)")
+
+    return None
 
 if __name__ == "__main__":
     main()
