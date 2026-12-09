@@ -1,4 +1,4 @@
-name: Upstream fork watch
+name: Upstream fork drift watch
 
 on:
   schedule:
@@ -7,41 +7,55 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 jobs:
-  watch:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      UPSTREAM_REPO: DietrichGebert/ponytail
-      UPSTREAM_BRANCH: main
-      LOCAL_BRANCH: main
+      UPSTREAM_REPO: "DietrichGebert/ponytail"
+      UPSTREAM_BRANCH: "main"
+      LOCAL_BRANCH: "main"
+      ISSUE_TITLE: "Upstream watch: fork drift"
     steps:
-      - name: Compare fork with upstream
+      - name: Compare history and reconcile review issue
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         shell: bash
         run: |
           set -euo pipefail
-
-          upstream_owner="${UPSTREAM_REPO%%/*}"
-          compare="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${upstream_owner}:${UPSTREAM_BRANCH}...${LOCAL_BRANCH}")"
-          local_ahead="$(jq -r '.ahead_by' <<<"$compare")"
-          local_behind="$(jq -r '.behind_by' <<<"$compare")"
-          status="$(jq -r '.status' <<<"$compare")"
-          compare_url="https://github.com/${GITHUB_REPOSITORY}/compare/${upstream_owner}:${UPSTREAM_BRANCH}...${LOCAL_BRANCH}"
-
-          {
-            echo "## Upstream fork watch"
-            echo
-            echo "- upstream: \`${UPSTREAM_REPO}@${UPSTREAM_BRANCH}\`"
-            echo "- local: \`${GITHUB_REPOSITORY}@${LOCAL_BRANCH}\`"
-            echo "- upstream-only commits: \`${local_behind}\`"
-            echo "- local-only commits: \`${local_ahead}\`"
-            echo "- compare status: \`${status}\`"
-            echo "- compare: ${compare_url}"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-          if (( local_behind > 0 )); then
-            echo "::warning title=Upstream fork drift::${local_behind} upstream-only commits require review. Merge/rebase upstream; do not discard local commits."
+          owner="${UPSTREAM_REPO%%/*}"
+          data="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${owner}:${UPSTREAM_BRANCH}...${LOCAL_BRANCH}")"
+          behind="$(jq -er '.behind_by' <<< "$data")"
+          ahead="$(jq -er '.ahead_by' <<< "$data")"
+          sha="$(gh api "repos/${UPSTREAM_REPO}/commits/${UPSTREAM_BRANCH}" --jq .sha)"
+          printf '%s\n' "Upstream: ${UPSTREAM_REPO}" "Behind: $behind; ahead: $ahead" >> "$GITHUB_STEP_SUMMARY"
+          title="$ISSUE_TITLE"
+          number="$(gh issue list --state all --limit 500 --json number,title |
+            jq -r --arg title "$title" '.[] | select(.title == $title) | .number' | head -n1)"
+          body="$(printf '%s\n' \
+            "Upstream: ${UPSTREAM_REPO} (${UPSTREAM_BRANCH})" \
+            "Fork: ${GITHUB_REPOSITORY} (${LOCAL_BRANCH})" \
+            "Upstream-only commits: $behind" \
+            "Fork-only commits: $ahead" \
+            "Upstream SHA: $sha" \
+            "Diff: https://github.com/${GITHUB_REPOSITORY}/compare/${owner}:${UPSTREAM_BRANCH}...${LOCAL_BRANCH}" \
+            "" \
+            "Review changes and compatibility before any manual promotion. Merge upstream; do not discard local commits. Never sync automatically.")"
+          if (( behind > 0 )); then
+            echo "::warning title=Upstream drift::$behind upstream-only commits need review"
+            if [[ -z "$number" ]]; then
+              gh issue create --title "$title" --body "$body"
+            else
+              if [[ "$(gh issue view "$number" --json body --jq .body)" != "$body" ]]; then
+                gh issue edit "$number" --body "$body"
+              fi
+              if [[ "$(gh issue view "$number" --json state --jq .state)" == CLOSED ]]; then
+                gh issue reopen "$number"
+              fi
+            fi
+          elif [[ -n "$number" ]] && [[ "$(gh issue view "$number" --json state --jq .state)" == OPEN ]]; then
+            gh issue close "$number" --comment "Fork now contains all upstream commits."
           fi
